@@ -1,9 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
-import authRoutes from './routes/auth';
 import companiesRoutes from './routes/companies';
-import adminRoutes from './routes/admin';
 
 const app = express();
 
@@ -36,10 +34,8 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-// Mount modular API routes
-app.use('/api/auth', authRoutes);
+// Mount public API routes (auth & admin routes removed for public access)
 app.use('/api/companies', companiesRoutes);
-app.use('/api/admin', adminRoutes);
 
 // Global 404 handler for API routes
 app.use((req, res) => {

@@ -2,7 +2,7 @@ import { Router, Response } from 'express';
 import { ObjectId } from 'mongodb';
 import { connectToDatabase } from '../db';
 import { CompanyDoc, VerificationStatus } from '../types';
-import { requireAuth, AuthenticatedRequest } from '../middleware/auth';
+import { attachPublicUser, AuthenticatedRequest } from '../middleware/auth';
 import { importLimiter } from '../middleware/rateLimit';
 import {
   normalizeCompanyName,
@@ -12,8 +12,8 @@ import {
 
 const router = Router();
 
-// All company routes require authentication
-router.use(requireAuth);
+// Publicly serve Ajit Prasad's company directory dataset
+router.use(attachPublicUser);
 
 /**
  * GET /api/companies/export

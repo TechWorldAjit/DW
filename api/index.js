@@ -3,10 +3,9 @@ import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 
-// server/routes/auth.ts
+// server/routes/companies.ts
 import { Router } from "express";
-import bcrypt from "bcryptjs";
-import jwt2 from "jsonwebtoken";
+import { ObjectId } from "mongodb";
 
 // server/db.ts
 import { MongoClient } from "mongodb";
@@ -76,45 +75,34 @@ async function initIndexes(db) {
 }
 
 // server/middleware/auth.ts
-import jwt from "jsonwebtoken";
-import { ObjectId } from "mongodb";
-var JWT_SECRET = process.env.JWT_SECRET || "mySuperSecretKey123";
-async function requireAuth(req, res, next) {
+var DEFAULT_PUBLIC_USERNAME = "ajit";
+var FALLBACK_PUBLIC_USER_ID = "6adc73d456ed8a968a63c0c4";
+var cachedPublicUserId = null;
+async function resolvePublicUserId() {
+  if (cachedPublicUserId) {
+    return cachedPublicUserId;
+  }
+  const { db } = await connectToDatabase();
+  const user = await db.collection("users").findOne(
+    { normalizedUsername: DEFAULT_PUBLIC_USERNAME },
+    { projection: { _id: 1 } }
+  );
+  cachedPublicUserId = user?._id ? user._id.toString() : FALLBACK_PUBLIC_USER_ID;
+  return cachedPublicUserId;
+}
+async function attachPublicUser(req, res, next) {
   try {
-    const token = req.cookies?.token || req.headers.authorization?.replace("Bearer ", "");
-    if (!token) {
-      res.status(401).json({ error: "Authentication required" });
-      return;
-    }
-    const payload = jwt.verify(token, JWT_SECRET);
-    const { db } = await connectToDatabase();
-    const user = await db.collection("users").findOne({
-      _id: new ObjectId(payload.userId)
-    });
-    if (!user) {
-      res.status(401).json({ error: "User no longer exists" });
-      return;
-    }
-    if (user.isActive === false) {
-      res.status(403).json({ error: "Account has been disabled. Please contact the administrator." });
-      return;
-    }
+    const userId = await resolvePublicUserId();
     req.user = {
-      userId: user._id.toString(),
-      username: user.username,
-      role: user.role
+      userId,
+      username: "Ajit",
+      role: "user"
     };
     next();
   } catch (err) {
-    res.status(401).json({ error: "Invalid or expired session token" });
+    console.error("Failed to resolve public dataset owner:", err.message);
+    res.status(500).json({ error: "Failed to load public directory dataset" });
   }
-}
-function requireAdmin(req, res, next) {
-  if (!req.user || req.user.role !== "admin") {
-    res.status(403).json({ error: "Administrator access required" });
-    return;
-  }
-  next();
 }
 
 // server/middleware/rateLimit.ts
@@ -137,175 +125,6 @@ var importLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: "Too many company import requests. Please slow down and try again shortly." }
 });
-
-// server/routes/auth.ts
-var router = Router();
-var JWT_SECRET2 = process.env.JWT_SECRET || "mySuperSecretKey123";
-function generateToken(payload) {
-  return jwt2.sign(payload, JWT_SECRET2, { expiresIn: "7d" });
-}
-function setAuthCookie(res, token) {
-  const isProd = process.env.NODE_ENV === "production";
-  res.cookie("token", token, {
-    httpOnly: true,
-    secure: isProd,
-    sameSite: isProd ? "none" : "lax",
-    maxAge: 7 * 24 * 60 * 60 * 1e3,
-    // 7 days
-    path: "/"
-  });
-}
-router.get("/registration-status", async (_req, res) => {
-  try {
-    const { db } = await connectToDatabase();
-    const count = await db.collection("users").countDocuments();
-    if (count === 0) {
-      res.json({ registrationEnabled: true, isInitialSetup: true });
-      return;
-    }
-    const setting = await db.collection("settings").findOne({ key: "registration_enabled" });
-    const enabled = setting ? Boolean(setting.value) : true;
-    res.json({ registrationEnabled: enabled, isInitialSetup: false });
-  } catch (err) {
-    res.status(500).json({ error: "Failed to check registration status" });
-  }
-});
-router.post("/register", async (req, res) => {
-  try {
-    const { username, password, confirmPassword } = req.body;
-    if (!username || typeof username !== "string" || !username.trim()) {
-      res.status(400).json({ error: "Username is required" });
-      return;
-    }
-    const trimmedUsername = username.trim();
-    if (trimmedUsername.length < 3) {
-      res.status(400).json({ error: "Username must be at least 3 characters long" });
-      return;
-    }
-    if (!password || typeof password !== "string" || password.length < 6) {
-      res.status(400).json({ error: "Password must be at least 6 characters long" });
-      return;
-    }
-    if (password !== confirmPassword) {
-      res.status(400).json({ error: "Passwords do not match" });
-      return;
-    }
-    const { db } = await connectToDatabase();
-    const normalizedUsername = trimmedUsername.toLowerCase();
-    const totalUsers = await db.collection("users").countDocuments();
-    if (totalUsers > 0) {
-      const setting = await db.collection("settings").findOne({ key: "registration_enabled" });
-      const enabled = setting ? Boolean(setting.value) : true;
-      if (!enabled) {
-        res.status(403).json({
-          error: "Public registration is currently disabled by the administrator."
-        });
-        return;
-      }
-    }
-    const existing = await db.collection("users").findOne({ normalizedUsername });
-    if (existing) {
-      res.status(400).json({ error: "Username is already taken" });
-      return;
-    }
-    const role = totalUsers === 0 ? "admin" : "user";
-    const salt = await bcrypt.genSalt(12);
-    const passwordHash = await bcrypt.hash(password, salt);
-    const newUser = {
-      username: trimmedUsername,
-      normalizedUsername,
-      passwordHash,
-      role,
-      isActive: true,
-      createdAt: /* @__PURE__ */ new Date(),
-      updatedAt: /* @__PURE__ */ new Date()
-    };
-    const insertResult = await db.collection("users").insertOne(newUser);
-    const userId = insertResult.insertedId.toString();
-    if (totalUsers === 0) {
-      await db.collection("settings").updateOne(
-        { key: "registration_enabled" },
-        { $set: { value: true, updatedAt: /* @__PURE__ */ new Date() } },
-        { upsert: true }
-      );
-    }
-    const token = generateToken({
-      userId,
-      username: trimmedUsername,
-      role
-    });
-    setAuthCookie(res, token);
-    res.status(201).json({
-      message: "Account created successfully",
-      user: {
-        id: userId,
-        username: trimmedUsername,
-        role
-      }
-    });
-  } catch (err) {
-    console.error("Registration error:", err);
-    res.status(500).json({ error: "Server error during registration" });
-  }
-});
-router.post("/login", loginLimiter, async (req, res) => {
-  try {
-    const { username, password } = req.body;
-    if (!username || !password) {
-      res.status(400).json({ error: "Username and password are required" });
-      return;
-    }
-    const { db } = await connectToDatabase();
-    const normalizedUsername = username.trim().toLowerCase();
-    const user = await db.collection("users").findOne({ normalizedUsername });
-    if (!user) {
-      res.status(401).json({ error: "Invalid username or password" });
-      return;
-    }
-    if (user.isActive === false) {
-      res.status(403).json({ error: "Account has been disabled. Please contact the administrator." });
-      return;
-    }
-    const isMatch = await bcrypt.compare(password, user.passwordHash);
-    if (!isMatch) {
-      res.status(401).json({ error: "Invalid username or password" });
-      return;
-    }
-    const token = generateToken({
-      userId: user._id.toString(),
-      username: user.username,
-      role: user.role
-    });
-    setAuthCookie(res, token);
-    res.json({
-      message: "Login successful",
-      user: {
-        id: user._id.toString(),
-        username: user.username,
-        role: user.role,
-        isTempPassword: Boolean(user.isTempPassword)
-      }
-    });
-  } catch (err) {
-    console.error("Login error:", err);
-    res.status(500).json({ error: "Server error during login" });
-  }
-});
-router.post("/logout", (_req, res) => {
-  res.clearCookie("token", {
-    httpOnly: true,
-    path: "/"
-  });
-  res.json({ message: "Logged out successfully" });
-});
-router.get("/me", requireAuth, async (req, res) => {
-  res.json({ user: req.user });
-});
-var auth_default = router;
-
-// server/routes/companies.ts
-import { Router as Router2 } from "express";
-import { ObjectId as ObjectId2 } from "mongodb";
 
 // server/gemini.ts
 import dotenv2 from "dotenv";
@@ -635,11 +454,11 @@ async function researchCompanies(names, db) {
 }
 
 // server/routes/companies.ts
-var router2 = Router2();
-router2.use(requireAuth);
-router2.get("/export", async (req, res) => {
+var router = Router();
+router.use(attachPublicUser);
+router.get("/export", async (req, res) => {
   try {
-    const userId = new ObjectId2(req.user.userId);
+    const userId = new ObjectId(req.user.userId);
     const { db } = await connectToDatabase();
     const companies = await db.collection("companies").find({ userId }).sort({ isPinned: -1, name: 1 }).toArray();
     const escapeCsv = (val) => {
@@ -676,9 +495,9 @@ router2.get("/export", async (req, res) => {
     res.status(500).json({ error: "Failed to export companies to CSV" });
   }
 });
-router2.get("/", async (req, res) => {
+router.get("/", async (req, res) => {
   try {
-    const userId = new ObjectId2(req.user.userId);
+    const userId = new ObjectId(req.user.userId);
     const { search, category, country, favoritesOnly, page = "1", limit = "100", sortBy } = req.query;
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.min(200, Math.max(1, parseInt(limit, 10) || 100));
@@ -759,13 +578,13 @@ router2.get("/", async (req, res) => {
     res.status(500).json({ error: "Failed to retrieve companies" });
   }
 });
-router2.post(
+router.post(
   "/batch",
   importLimiter,
   async (req, res) => {
     try {
       const { rawInput } = req.body;
-      const userId = new ObjectId2(req.user.userId);
+      const userId = new ObjectId(req.user.userId);
       if (!rawInput || typeof rawInput !== "string") {
         res.status(400).json({ error: "Please provide comma or newline separated company names" });
         return;
@@ -871,17 +690,17 @@ router2.post(
     }
   }
 );
-router2.patch("/:id/favorite", async (req, res) => {
+router.patch("/:id/favorite", async (req, res) => {
   try {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const userId = new ObjectId2(req.user.userId);
-    if (!id || !ObjectId2.isValid(id)) {
+    const userId = new ObjectId(req.user.userId);
+    if (!id || !ObjectId.isValid(id)) {
       res.status(400).json({ error: "Invalid company ID" });
       return;
     }
     const { db } = await connectToDatabase();
     const company = await db.collection("companies").findOne({
-      _id: new ObjectId2(id),
+      _id: new ObjectId(id),
       userId
     });
     if (!company) {
@@ -890,7 +709,7 @@ router2.patch("/:id/favorite", async (req, res) => {
     }
     const newFavoriteState = !company.isFavorite;
     await db.collection("companies").updateOne(
-      { _id: new ObjectId2(id), userId },
+      { _id: new ObjectId(id), userId },
       { $set: { isFavorite: newFavoriteState, updatedAt: /* @__PURE__ */ new Date() } }
     );
     res.json({
@@ -901,17 +720,17 @@ router2.patch("/:id/favorite", async (req, res) => {
     res.status(500).json({ error: "Failed to update favorite status" });
   }
 });
-router2.patch("/:id/pin", async (req, res) => {
+router.patch("/:id/pin", async (req, res) => {
   try {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const userId = new ObjectId2(req.user.userId);
-    if (!id || !ObjectId2.isValid(id)) {
+    const userId = new ObjectId(req.user.userId);
+    if (!id || !ObjectId.isValid(id)) {
       res.status(400).json({ error: "Invalid company ID" });
       return;
     }
     const { db } = await connectToDatabase();
     const company = await db.collection("companies").findOne({
-      _id: new ObjectId2(id),
+      _id: new ObjectId(id),
       userId
     });
     if (!company) {
@@ -920,7 +739,7 @@ router2.patch("/:id/pin", async (req, res) => {
     }
     const newPinState = !company.isPinned;
     await db.collection("companies").updateOne(
-      { _id: new ObjectId2(id), userId },
+      { _id: new ObjectId(id), userId },
       { $set: { isPinned: newPinState, updatedAt: /* @__PURE__ */ new Date() } }
     );
     res.json({
@@ -931,18 +750,18 @@ router2.patch("/:id/pin", async (req, res) => {
     res.status(500).json({ error: "Failed to update pin status" });
   }
 });
-router2.put("/:id", async (req, res) => {
+router.put("/:id", async (req, res) => {
   try {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     const { name, careersUrl, categories, country, countryCode } = req.body;
-    const userId = new ObjectId2(req.user.userId);
-    if (!id || !ObjectId2.isValid(id)) {
+    const userId = new ObjectId(req.user.userId);
+    if (!id || !ObjectId.isValid(id)) {
       res.status(400).json({ error: "Invalid company ID" });
       return;
     }
     const { db } = await connectToDatabase();
     const company = await db.collection("companies").findOne({
-      _id: new ObjectId2(id),
+      _id: new ObjectId(id),
       userId
     });
     if (!company) {
@@ -975,11 +794,11 @@ router2.put("/:id", async (req, res) => {
       updateFields.countryCode = countryCode.trim().toUpperCase();
     }
     await db.collection("companies").updateOne(
-      { _id: new ObjectId2(id), userId },
+      { _id: new ObjectId(id), userId },
       { $set: updateFields }
     );
     const updated = await db.collection("companies").findOne({
-      _id: new ObjectId2(id),
+      _id: new ObjectId(id),
       userId
     });
     res.json({ message: "Company updated successfully", company: updated });
@@ -987,17 +806,17 @@ router2.put("/:id", async (req, res) => {
     res.status(500).json({ error: "Failed to update company" });
   }
 });
-router2.delete("/:id", async (req, res) => {
+router.delete("/:id", async (req, res) => {
   try {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const userId = new ObjectId2(req.user.userId);
-    if (!id || !ObjectId2.isValid(id)) {
+    const userId = new ObjectId(req.user.userId);
+    if (!id || !ObjectId.isValid(id)) {
       res.status(400).json({ error: "Invalid company ID" });
       return;
     }
     const { db } = await connectToDatabase();
     const result = await db.collection("companies").deleteOne({
-      _id: new ObjectId2(id),
+      _id: new ObjectId(id),
       userId
     });
     if (result.deletedCount === 0) {
@@ -1009,183 +828,7 @@ router2.delete("/:id", async (req, res) => {
     res.status(500).json({ error: "Failed to delete company" });
   }
 });
-var companies_default = router2;
-
-// server/routes/admin.ts
-import { Router as Router3 } from "express";
-import bcrypt2 from "bcryptjs";
-import { ObjectId as ObjectId3 } from "mongodb";
-var router3 = Router3();
-router3.use(requireAuth, requireAdmin);
-router3.get("/settings", async (_req, res) => {
-  try {
-    const { db } = await connectToDatabase();
-    const setting = await db.collection("settings").findOne({ key: "registration_enabled" });
-    const registrationEnabled = setting !== null ? Boolean(setting.value) : true;
-    res.json({ registrationEnabled });
-  } catch (err) {
-    res.status(500).json({ error: "Failed to fetch settings" });
-  }
-});
-router3.post("/settings", async (req, res) => {
-  try {
-    const { registrationEnabled } = req.body;
-    if (typeof registrationEnabled !== "boolean") {
-      res.status(400).json({ error: "registrationEnabled must be a boolean" });
-      return;
-    }
-    const { db } = await connectToDatabase();
-    await db.collection("settings").updateOne(
-      { key: "registration_enabled" },
-      { $set: { value: registrationEnabled, updatedAt: /* @__PURE__ */ new Date() } },
-      { upsert: true }
-    );
-    res.json({
-      message: `Public registration has been ${registrationEnabled ? "enabled" : "disabled"}`,
-      registrationEnabled
-    });
-  } catch (err) {
-    res.status(500).json({ error: "Failed to update settings" });
-  }
-});
-router3.get("/users", async (_req, res) => {
-  try {
-    const { db } = await connectToDatabase();
-    const users = await db.collection("users").find({}).sort({ createdAt: -1 }).project({ passwordHash: 0 }).toArray();
-    const companyCounts = await db.collection("companies").aggregate([
-      { $group: { _id: "$userId", count: { $sum: 1 } } }
-    ]).toArray();
-    const countMap = /* @__PURE__ */ new Map();
-    for (const item of companyCounts) {
-      if (item._id) {
-        countMap.set(item._id.toString(), item.count);
-      }
-    }
-    const enrichedUsers = users.map((u) => ({
-      id: u._id.toString(),
-      username: u.username,
-      role: u.role,
-      isActive: u.isActive !== false,
-      isTempPassword: Boolean(u.isTempPassword),
-      companyCount: countMap.get(u._id.toString()) || 0,
-      createdAt: u.createdAt
-    }));
-    res.json({ users: enrichedUsers });
-  } catch (err) {
-    res.status(500).json({ error: "Failed to fetch users" });
-  }
-});
-router3.post("/users", async (req, res) => {
-  try {
-    const { username, password } = req.body;
-    if (!username || typeof username !== "string" || !username.trim()) {
-      res.status(400).json({ error: "Username is required" });
-      return;
-    }
-    const trimmedUsername = username.trim();
-    if (trimmedUsername.length < 3) {
-      res.status(400).json({ error: "Username must be at least 3 characters long" });
-      return;
-    }
-    if (!password || typeof password !== "string" || password.length < 6) {
-      res.status(400).json({ error: "Password must be at least 6 characters long" });
-      return;
-    }
-    const normalizedUsername = trimmedUsername.toLowerCase();
-    const { db } = await connectToDatabase();
-    const existing = await db.collection("users").findOne({ normalizedUsername });
-    if (existing) {
-      res.status(400).json({ error: "Username is already taken" });
-      return;
-    }
-    const salt = await bcrypt2.genSalt(12);
-    const passwordHash = await bcrypt2.hash(password, salt);
-    const newUser = {
-      username: trimmedUsername,
-      normalizedUsername,
-      passwordHash,
-      role: "student",
-      isActive: true,
-      isTempPassword: true,
-      createdAt: /* @__PURE__ */ new Date(),
-      updatedAt: /* @__PURE__ */ new Date()
-    };
-    const result = await db.collection("users").insertOne(newUser);
-    res.status(201).json({
-      message: "Student account created successfully",
-      user: {
-        id: result.insertedId.toString(),
-        username: trimmedUsername,
-        role: "student",
-        tempPassword: password
-      }
-    });
-  } catch (err) {
-    res.status(500).json({ error: "Failed to create student account" });
-  }
-});
-router3.patch("/users/:id/status", async (req, res) => {
-  try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const { isActive } = req.body;
-    if (!id || !ObjectId3.isValid(id)) {
-      res.status(400).json({ error: "Invalid user ID" });
-      return;
-    }
-    if (typeof isActive !== "boolean") {
-      res.status(400).json({ error: "isActive boolean is required" });
-      return;
-    }
-    if (id === req.user.userId) {
-      res.status(400).json({ error: "You cannot disable your own administrator account" });
-      return;
-    }
-    const { db } = await connectToDatabase();
-    const result = await db.collection("users").updateOne(
-      { _id: new ObjectId3(id) },
-      { $set: { isActive, updatedAt: /* @__PURE__ */ new Date() } }
-    );
-    if (result.matchedCount === 0) {
-      res.status(404).json({ error: "User not found" });
-      return;
-    }
-    res.json({
-      message: `User account has been ${isActive ? "enabled" : "disabled"}`,
-      isActive
-    });
-  } catch (err) {
-    res.status(500).json({ error: "Failed to update account status" });
-  }
-});
-router3.patch("/users/:id/reset-password", async (req, res) => {
-  try {
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-    const { newPassword } = req.body;
-    if (!id || !ObjectId3.isValid(id)) {
-      res.status(400).json({ error: "Invalid user ID" });
-      return;
-    }
-    if (!newPassword || typeof newPassword !== "string" || newPassword.length < 6) {
-      res.status(400).json({ error: "Password must be at least 6 characters long" });
-      return;
-    }
-    const salt = await bcrypt2.genSalt(12);
-    const passwordHash = await bcrypt2.hash(newPassword, salt);
-    const { db } = await connectToDatabase();
-    const result = await db.collection("users").updateOne(
-      { _id: new ObjectId3(id) },
-      { $set: { passwordHash, isTempPassword: true, updatedAt: /* @__PURE__ */ new Date() } }
-    );
-    if (result.matchedCount === 0) {
-      res.status(404).json({ error: "User not found" });
-      return;
-    }
-    res.json({ message: "Temporary password set successfully" });
-  } catch (err) {
-    res.status(500).json({ error: "Failed to reset password" });
-  }
-});
-var admin_default = router3;
+var companies_default = router;
 
 // server/app.ts
 var app = express();
@@ -1211,9 +854,7 @@ app.get("/api/health", (_req, res) => {
     timestamp: (/* @__PURE__ */ new Date()).toISOString()
   });
 });
-app.use("/api/auth", auth_default);
 app.use("/api/companies", companies_default);
-app.use("/api/admin", admin_default);
 app.use((req, res) => {
   if (req.path.startsWith("/api")) {
     res.status(404).json({ error: "API route not found" });
