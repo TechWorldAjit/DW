@@ -4,6 +4,7 @@ import { CategoryBar } from '../components/CategoryBar';
 import { CompanyCard } from '../components/CompanyCard';
 import { AddCompaniesModal } from '../components/AddCompaniesModal';
 import { EditCompanyModal } from '../components/EditCompanyModal';
+import { AdminModal } from '../components/AdminModal';
 import { Company, CategoryFacet, CountryFacet, BatchAddResult, SortOption } from '../types';
 import {
   Briefcase,
@@ -36,6 +37,7 @@ export const Dashboard: React.FC = () => {
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
+  const [isAdminModalOpen, setIsAdminModalOpen] = useState<boolean>(false);
   const [editingCompany, setEditingCompany] = useState<Company | null>(null);
 
   // Fetch companies based on filters
@@ -211,6 +213,7 @@ export const Dashboard: React.FC = () => {
         setFavoritesOnly={setFavoritesOnly}
         totalCount={userTotalCount}
         onOpenAddModal={() => setIsAddModalOpen(true)}
+        onOpenAdminModal={() => setIsAdminModalOpen(true)}
       />
 
       {/* Category Filter Pills Bar */}
@@ -417,6 +420,12 @@ export const Dashboard: React.FC = () => {
         company={editingCompany}
         onClose={() => setEditingCompany(null)}
         onSuccess={handleEditSuccess}
+      />
+
+      {/* Administrator Controls Modal */}
+      <AdminModal
+        isOpen={isAdminModalOpen}
+        onClose={() => setIsAdminModalOpen(false)}
       />
 
     </div>

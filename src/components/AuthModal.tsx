@@ -235,6 +235,35 @@ export const AuthModal: React.FC = () => {
             </button>
           </form>
 
+          {isLoginMode && (
+            <div className="mt-5 pt-4 border-t border-slate-200 dark:border-slate-800">
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 p-3.5 flex items-center justify-between gap-3">
+                <div className="text-xs space-y-1">
+                  <p className="font-semibold text-slate-700 dark:text-slate-200">
+                    Demo User Credentials
+                  </p>
+                  <p className="text-slate-600 dark:text-slate-300">
+                    Username: <code className="px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-900 font-mono font-semibold text-slate-900 dark:text-white">Ajit</code>
+                  </p>
+                  <p className="text-slate-600 dark:text-slate-300">
+                    Password: <code className="px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-900 font-mono font-semibold text-slate-900 dark:text-white">123456</code>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUsername('Ajit');
+                    setPassword('123456');
+                    setErrorMsg('');
+                  }}
+                  className="shrink-0 px-3 py-1.5 text-xs font-semibold rounded-lg bg-brand-50 dark:bg-brand-950/60 text-brand-700 dark:text-brand-300 hover:bg-brand-100 dark:hover:bg-brand-900/60 border border-brand-200 dark:border-brand-800 transition-colors"
+                >
+                  Auto-fill
+                </button>
+              </div>
+            </div>
+          )}
+
         </div>
 
         {/* Footer info */}

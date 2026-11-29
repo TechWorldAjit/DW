@@ -6,8 +6,11 @@ import {
   Star,
   Sun,
   Moon,
+  ShieldCheck,
+  LogOut,
   X,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 
 interface NavbarProps {
@@ -17,6 +20,7 @@ interface NavbarProps {
   setFavoritesOnly: (val: boolean | ((prev: boolean) => boolean)) => void;
   totalCount: number;
   onOpenAddModal: () => void;
+  onOpenAdminModal: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -26,7 +30,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   setFavoritesOnly,
   totalCount,
   onOpenAddModal,
+  onOpenAdminModal,
 }) => {
+  const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
 
   return (
@@ -105,6 +111,18 @@ export const Navbar: React.FC<NavbarProps> = ({
               <span>Add Companies</span>
             </button>
 
+            {/* Admin Panel button if role === 'admin' */}
+            {user?.role === 'admin' && (
+              <button
+                onClick={onOpenAdminModal}
+                className="p-2 text-xs font-medium rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200 dark:border-indigo-800/60 flex items-center gap-1 transition-all"
+                title="Administrator Controls"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span className="hidden lg:inline">Admin</span>
+              </button>
+            )}
+
             {/* Dark / Light Mode Toggle */}
             <button
               onClick={toggleTheme}
@@ -117,6 +135,20 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <Moon className="w-4 h-4 text-slate-600" />
               )}
             </button>
+
+            {/* User profile & Logout */}
+            <div className="flex items-center gap-1.5 pl-1 border-l border-slate-200 dark:border-slate-800">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300 max-w-[100px] truncate hidden sm:inline" title={user?.username}>
+                {user?.username}
+              </span>
+              <button
+                onClick={logout}
+                className="p-2 text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-all"
+                title="Sign Out"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
 
           </div>
 
